@@ -101,6 +101,30 @@ def http_get_retry(session, url, retries=3, delay=0.5):
     return None
 
 
+def _parse_list_rows(html, fallback_r1, fallback_r2, branches):
+    soup = BeautifulSoup(html, "html.parser")
+    found = 0
+    for tr in soup.select("tr[id]"):
+        info = {}
+        for sp in tr.select("td span[title]"):
+            info[sp.get("title", "")] = sp.get_text(strip=True)
+        code = info.get("gmgoCd", "").strip()
+        name = info.get("gmgoNm", "").strip()
+        if code and name:
+            found += 1
+            if code not in branches:
+                r1_raw = (info.get("r1", "") or fallback_r1).strip()
+                r1_norm = "전남" if r1_raw in ("전라남도", "전남") else r1_raw
+                branches[code] = {
+                    "code": code,
+                    "branch": re.sub(r"\s*(새마을금고|금고)\s*$", "", name),
+                    "branch_raw": name,
+                    "r1": r1_norm,
+                    "r2": (info.get("r2", "") or fallback_r2).strip(),
+                }
+    return found
+
+
 def fetch_branch_list(session, target_regions=None, delay=0.4, cache_path="kfcc_branches_cache.json"):
     if os.path.exists(cache_path) and not target_regions:
         with open(cache_path, "r", encoding="utf-8") as f:
@@ -114,26 +138,29 @@ def fetch_branch_list(session, target_regions=None, delay=0.4, cache_path="kfcc_
         if target_regions and r1 not in target_regions:
             continue
         for r2 in r2_list:
+            # 1차: 기본 지역 파라미터 조회
             q = urlencode({"r1": r1, "r2": r2})
             url = f"https://www.kfcc.co.kr/map/list.do?{q}"
             html = http_get_retry(session, url, delay=delay)
-            if not html:
-                continue
-            soup = BeautifulSoup(html, "html.parser")
-            for tr in soup.select("tr[id]"):
-                info = {}
-                for sp in tr.select("td span[title]"):
-                    info[sp.get("title", "")] = sp.get_text(strip=True)
-                code = info.get("gmgoCd", "").strip()
-                name = info.get("gmgoNm", "").strip()
-                if code and name and code not in branches:
-                    branches[code] = {
-                        "code": code,
-                        "branch": re.sub(r"\s*(새마을금고|금고)\s*$", "", name),
-                        "branch_raw": name,
-                        "r1": info.get("r1", r1) or r1,
-                        "r2": info.get("r2", r2) or r2,
-                    }
+            cnt = _parse_list_rows(html, r1, r2, branches) if html else 0
+
+            # 2차: kfcc.co.kr에서 '전남'은 r1=전남이 누락되는 서버 버그가 있어
+            #      r1=전라남도 및 주소검색(sel=2&key=...)으로 보완 조회
+            if r1 == "전남" or cnt == 0:
+                fallback_queries = []
+                if r1 == "전남":
+                    fallback_queries = [
+                        {"r1": "전라남도", "r2": r2},
+                        {"sel": "2", "key": f"전라남도 {r2}"},
+                        {"sel": "2", "key": r2},
+                    ]
+                for fq in fallback_queries:
+                    time.sleep(delay)
+                    fhtml = http_get_retry(session, f"https://www.kfcc.co.kr/map/list.do?{urlencode(fq)}", delay=delay)
+                    if fhtml:
+                        fcnt = _parse_list_rows(fhtml, r1, r2, branches)
+                        if fcnt > 0:
+                            break
             time.sleep(delay)
 
     result = list(branches.values())

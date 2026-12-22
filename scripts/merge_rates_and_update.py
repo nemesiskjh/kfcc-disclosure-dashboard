@@ -156,7 +156,14 @@ def update_google_sheet(meta):
     rate_dt = meta["rate_updated_at"]
     max_r = max(len(recs) + 100, 1400)
 
-    # 1. Expand main sheet to 25 cols (A..Y) and add formatting + high-rate CF + 6th Filter View
+    # Check if high-rate Filter View already exists so repeat runs are idempotent
+    fv_res = subprocess.run(
+        ["gsheets", "readonly", "list-filter-views", SPREADSHEET_ID, "--json"],
+        capture_output=True, text=True,
+    )
+    has_rate_fv = "고금리 + 안정 우량금고" in (fv_res.stdout or "")
+
+    # 1. Expand main sheet to 25 cols (A..Y) and add formatting (+ 6th Filter View only if missing)
     raw_reqs = [
         {
             "updateSheetProperties": {
@@ -183,7 +190,6 @@ def update_google_sheet(meta):
                 "properties": {"pixelSize": 260}, "fields": "pixelSize",
             }
         },
-        # Update BasicFilter to include col Y (25 cols)
         {
             "setBasicFilter": {
                 "filter": {
@@ -191,8 +197,16 @@ def update_google_sheet(meta):
                 }
             }
         },
-        # Add 6th Filter View: 💰 고금리 + 안정 우량금고 (S·A + 금리순)
         {
+            "repeatCell": {
+                "range": {"sheetId": DASH_SHEET_ID, "startRowIndex": 5, "endRowIndex": 16, "startColumnIndex": 11, "endColumnIndex": 12},
+                "cell": {"userEnteredFormat": {"numberFormat": {"type": "NUMBER", "pattern": "0.00\"%\""}, "textFormat": {"foregroundColor": rgb("#1D4ED8"), "bold": True}}},
+                "fields": "userEnteredFormat(numberFormat,textFormat)",
+            }
+        },
+    ]
+    if not has_rate_fv:
+        raw_reqs.append({
             "addFilterView": {
                 "filter": {
                     "title": "💰 고금리 + 안정 우량금고 (S·A + 금리 높은순)",
@@ -206,41 +220,7 @@ def update_google_sheet(meta):
                     ],
                 }
             }
-        },
-        # Conditional formatting for high rates on col X (idx 23)
-        {
-            "addConditionalFormatRule": {
-                "rule": {
-                    "ranges": [{"sheetId": MAIN_SHEET_ID, "startRowIndex": 1, "endRowIndex": max_r, "startColumnIndex": 23, "endColumnIndex": 24}],
-                    "booleanRule": {
-                        "condition": {"type": "NUMBER_GREATER_THAN_EQ", "values": [{"userEnteredValue": "3.5"}]},
-                        "format": {"backgroundColor": rgb("#DBEAFE"), "textFormat": {"foregroundColor": rgb("#1E40AF"), "bold": True}},
-                    },
-                },
-                "index": 0,
-            }
-        },
-        {
-            "addConditionalFormatRule": {
-                "rule": {
-                    "ranges": [{"sheetId": MAIN_SHEET_ID, "startRowIndex": 1, "endRowIndex": max_r, "startColumnIndex": 23, "endColumnIndex": 24}],
-                    "booleanRule": {
-                        "condition": {"type": "NUMBER_GREATER_THAN_EQ", "values": [{"userEnteredValue": "3.8"}]},
-                        "format": {"backgroundColor": rgb("#C7D2FE"), "textFormat": {"foregroundColor": rgb("#312E81"), "bold": True}},
-                    },
-                },
-                "index": 0,
-            }
-        },
-        # Format Dashboard col L (11) in search table (rows 5..15) as rate %
-        {
-            "repeatCell": {
-                "range": {"sheetId": DASH_SHEET_ID, "startRowIndex": 5, "endRowIndex": 16, "startColumnIndex": 11, "endColumnIndex": 12},
-                "cell": {"userEnteredFormat": {"numberFormat": {"type": "NUMBER", "pattern": "0.00\"%\""}, "textFormat": {"foregroundColor": rgb("#1D4ED8"), "bold": True}}},
-                "fields": "userEnteredFormat(numberFormat,textFormat)",
-            }
-        },
-    ]
+        })
 
     raw_path = "/tmp/kfcc_rates_raw.json"
     with open(raw_path, "w", encoding="utf-8") as f:
