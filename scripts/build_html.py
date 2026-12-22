@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """
-data/kfcc_202606_all.json (2025.12~2026.06 공시 + 2026.12.22 크롤링 예금이율 포함)
+data/kfcc_202606_all.json (2025.12~2026.06 공시 + 크롤링 모바일 우대예금 이율 포함)
 -> 완전 자립형 인터랙티브 웹 대시보드 index.html 생성
+   - 금리는 모바일 우대예금(MG더뱅킹정기예금, 12개월)만 표시
+   - 금고 신용자료 기준일 & 금리 업데이트 날짜 상단 배지 표시
+   - 직장·단체금고 제외(추정) 기본값(default) 활성화
 """
 
 import json
@@ -35,7 +38,7 @@ def compact_records(records):
     # 7:asset26, 8:dep26, 9:eq26, 10:eqR26, 11:npl26, 12:lwr26, 13:liq26, 14:roa26, 15:ni26, 16:exp26, 17:fix26
     # 18:nplChg, 19:eqRChg, 20:roaChg, 21:astChgPct
     # 22:asset25, 23:eqR25, 24:npl25, 25:lwr25, 26:liq25, 27:roa25, 28:ni25
-    # 29:isWP, 30:normalRate, 31:mobileRate, 32:bestRate, 33:rateDate, 34:extraProducts
+    # 29:isWP, 30:mobileRate, 31:rateDate, 32:extraProducts
     tier_map = {"최우수(S)": "S", "우수(A)": "A", "양호(B)": "B", "주의(C)": "C", "위험(D)": "D", "해산·미공시": "X"}
     out = []
     for r in records:
@@ -50,8 +53,9 @@ def compact_records(records):
             r["npl_chg"], r["eq_ratio_chg"], r["roa_chg"], r["asset_chg_pct"],
             r["asset_25"], r["eq_ratio_25"], r["npl_25"], r["lwr_25"], r["liq_25"], r["roa_25"], r["ni_25"],
             wp,
-            r.get("normal_rate"), r.get("mobile_rate"), r.get("best_rate"),
-            r.get("rate_date", ""), r.get("extra_products", ""),
+            r.get("mobile_rate"),
+            r.get("rate_date", ""),
+            r.get("extra_products", ""),
         ])
     return out
 
@@ -61,8 +65,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>새마을금고 전국 경영공시·신용도·예금이율 조회</title>
-<meta name="description" content="전국 새마을금고 2026.06 결산 건전성 신용도 + 2026.12.22 최신 모바일 우대예금 이율 통합 필터 대시보드" />
+<title>새마을금고 전국 경영공시·신용도·모바일 우대금리 조회</title>
+<meta name="description" content="전국 새마을금고 결산 건전성 신용도 + 모바일 우대예금(MG더뱅킹) 이율 통합 필터 대시보드" />
 <style>
   :root {
     --bg: #f1f5f9;
@@ -92,7 +96,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .header {
     background: linear-gradient(135deg, #0f294a 0%, #1d4ed8 100%);
     color: #fff;
-    padding: 20px 16px 24px;
+    padding: 18px 16px 22px;
     box-shadow: 0 4px 16px rgba(15, 41, 74, 0.18);
   }
   .header-inner {
@@ -104,8 +108,26 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     align-items: center;
     gap: 12px;
   }
-  .header h1 { margin: 0; font-size: 1.35rem; font-weight: 800; letter-spacing: -0.02em; }
-  .header p { margin: 4px 0 0; font-size: 0.84rem; color: #cbd5e1; }
+  .header h1 { margin: 0; font-size: 1.32rem; font-weight: 800; letter-spacing: -0.02em; }
+  .update-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .u-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.77rem;
+    font-weight: 600;
+    color: #f1f5f9;
+  }
+  .u-badge strong { color: #fef08a; font-weight: 800; }
   .header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .btn-hdr {
     background: rgba(255,255,255,0.16);
@@ -249,6 +271,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     padding: 4px 9px;
     border-radius: 8px;
   }
+  .chk-label.default-on { background: #eff6ff; border-color: #bfdbfe; color: #1e3a8a; }
   .chk-label input { accent-color: var(--primary); cursor: pointer; }
 
   /* Table */
@@ -380,7 +403,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .m-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
   .m-metric { background: #f8fafc; border-radius: 8px; padding: 6px; text-align: center; }
   .m-metric.rate-m { background: #eff6ff; border: 1px solid #bfdbfe; }
-  .m-metric .ml { font-size: 0.66rem; color: var(--muted); }
+  .m-metric .ml { font-size: 0.65rem; color: var(--muted); }
   .m-metric .mv { font-size: 0.84rem; font-weight: 800; margin-top: 1px; }
 
   /* Modal */
@@ -416,10 +439,15 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     padding: 12px 14px;
     margin-bottom: 14px;
   }
-  .rate-banner-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
-  .rb-box { background: #fff; border-radius: 8px; padding: 8px 10px; border: 1px solid #dbeafe; }
-  .rb-lbl { font-size: 0.72rem; color: var(--muted); }
-  .rb-val { font-size: 1.05rem; font-weight: 800; color: #1d4ed8; margin-top: 2px; }
+  .rate-main-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .rate-big { font-size: 1.5rem; font-weight: 900; color: #1d4ed8; }
   .summary-box { background: #f8fafc; border-left: 4px solid var(--primary); padding: 10px 14px; border-radius: 8px; font-size: 0.87rem; margin-bottom: 14px; }
   .score-bars { display: grid; gap: 7px; margin-bottom: 16px; }
   .sbar-row { display: grid; grid-template-columns: 125px 1fr 62px; align-items: center; gap: 8px; font-size: 0.8rem; }
@@ -459,7 +487,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     .table-wrap { display: none; }
     .mobile-cards { display: flex; }
     .header h1 { font-size: 1.12rem; }
-    .rate-banner-grid { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -468,8 +495,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <div class="header">
   <div class="header-inner">
     <div>
-      <h1>🏦 새마을금고 경영공시 · 신용도 · 예금이율 조회</h1>
-      <p>전국 __ACTIVE_COUNT__개 정상영업 금고 · 재무공시 2026.06말 · 모바일 우대예금 이율 __RATE_DATE__ (__RATE_COUNT__개 반영)</p>
+      <h1>🏦 새마을금고 경영공시 · 신용도 · 모바일 우대금리 조회</h1>
+      <div class="update-badges">
+        <span class="u-badge">📊 금고 신용자료 업데이트: <strong>__CREDIT_DATE__</strong> (2026.06말 결산 기준)</span>
+        <span class="u-badge">💰 모바일 우대금리 업데이트: <strong>__RATE_DATE__</strong> (MG더뱅킹 __MOBILE_RATE_COUNT__곳 반영)</span>
+      </div>
     </div>
     <div class="header-actions">
       <button class="btn-hdr" onclick="copyShareUrl()">🔗 현재 필터 링크 공유</button>
@@ -485,7 +515,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <div class="kpi-card">
       <div class="kpi-label">검색된 금고 수</div>
       <div class="kpi-val" id="k-count">-</div>
-      <div class="kpi-sub" id="k-sub">정상영업 기준</div>
+      <div class="kpi-sub" id="k-sub">지역금고 기준</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">안정 우량 (S·A)</div>
@@ -493,9 +523,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <div class="kpi-sub" id="k-safe-pct">비중 -</div>
     </div>
     <div class="kpi-card rate-card">
-      <div class="kpi-label">💰 평균 / 최고 예금이율</div>
+      <div class="kpi-label">📱 모바일 우대 평균 / 최고</div>
       <div class="kpi-val kpi-blue" id="k-rate">-</div>
-      <div class="kpi-sub" id="k-rate-max">최고 - (12개월 기준)</div>
+      <div class="kpi-sub" id="k-rate-max">최고 - (MG더뱅킹 12M)</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">평균 자기자본비율</div>
@@ -518,7 +548,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <div class="tier-bar-card">
     <div class="tier-bar-top">
       <div class="tier-bar-title">🛡️ 안정성·신용도 등급 분포 (클릭하면 해당 등급만 바로 필터링)</div>
-      <div style="font-size:0.75rem;color:var(--muted);">행/카드를 누르면 이율 상세 + 2025.12 vs 2026.06 진단 팝업이 열립니다</div>
+      <div style="font-size:0.75rem;color:var(--muted);">행/카드를 누르면 모바일 우대금리 상세 + 2025.12 vs 2026.06 진단 팝업이 열립니다</div>
     </div>
     <div class="tier-bar" id="tier-bar"></div>
     <div class="tier-legend" id="tier-legend"></div>
@@ -535,7 +565,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     </div>
 
     <div class="preset-row">
-      <button class="preset-btn hot" id="pre-hot" onclick="applyPreset('highrate_safe')">💰 고금리 + 안정 우량 (S·A + 금리순)</button>
+      <button class="preset-btn hot" id="pre-hot" onclick="applyPreset('highrate_safe')">💰 모바일 고금리 + 안정 우량 (S·A)</button>
       <button class="preset-btn" id="pre-rec" onclick="applyPreset('recommended')">✨ 추천 대형우량 (S·A + 1,000억↑ + 흑자)</button>
       <button class="preset-btn" id="pre-s" onclick="applyPreset('S')">🏆 최우수(S)만</button>
       <button class="preset-btn" id="pre-sa" onclick="applyPreset('SA')">🛡️ 안정(S·A) 전체</button>
@@ -558,10 +588,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </select>
       </div>
       <div class="f-group">
-        <label>💰 최소 예금이율</label>
+        <label>📱 최소 모바일 우대금리</label>
         <select id="f-rate" onchange="applyFilters()">
-          <option value="0">전체 (이율 미확인 포함)</option>
-          <option value="0.01">이율 확인된 금고만</option>
+          <option value="0">전체 (미확인 포함)</option>
+          <option value="0.01">모바일 우대 확인된 금고만</option>
           <option value="3.3">3.3% 이상</option>
           <option value="3.5">3.5% 이상</option>
           <option value="3.7">3.7% 이상 (고금리)</option>
@@ -604,7 +634,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <label>정렬 기준</label>
         <select id="f-sort" onchange="applyFilters()">
           <option value="score_desc">안정성 점수 높은순</option>
-          <option value="rate_desc">💰 예금이율 높은순</option>
+          <option value="rate_desc">📱 모바일 우대금리 높은순</option>
           <option value="asset_desc">자산총계 큰순</option>
           <option value="eq_desc">자기자본비율 높은순</option>
           <option value="npl_asc">고정이하여신 낮은순</option>
@@ -626,7 +656,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <span class="tier-pill pill-D on" data-tier="D" onclick="toggleTier('D')">위험(D)</span>
       </div>
       <div class="toggles">
-        <label class="chk-label"><input type="checkbox" id="chk-no-wp" onchange="applyFilters()" /> 직장·단체금고 제외(추정)</label>
+        <label class="chk-label default-on"><input type="checkbox" id="chk-no-wp" checked onchange="applyFilters()" /> 직장·단체 제외 (기본)</label>
         <label class="chk-label"><input type="checkbox" id="chk-profit" onchange="applyFilters()" /> 흑자(ROA≥0)만</label>
         <label class="chk-label"><input type="checkbox" id="chk-liq" onchange="applyFilters()" /> 유동성 100%↑</label>
         <label class="chk-label"><input type="checkbox" id="chk-dissolved" onchange="applyFilters()" /> 해산·미공시 포함</label>
@@ -656,7 +686,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <th>지역</th>
             <th onclick="setSort('score_desc')">안정성 판정</th>
             <th onclick="setSort('score_desc')">점수</th>
-            <th class="rate-th" onclick="setSort('rate_desc')">💰 예금이율(12M)</th>
+            <th class="rate-th" onclick="setSort('rate_desc')">📱 모바일 우대(12M)</th>
             <th onclick="setSort('asset_desc')">자산총계(억)</th>
             <th onclick="setSort('eq_desc')">자기자본비율</th>
             <th onclick="setSort('npl_asc')">고정이하여신</th>
@@ -681,7 +711,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   </div>
 
   <div class="footer">
-    재무공시: 새마을금고중앙회 통합재무정보시스템 (2025.12말 · 2026.06말 결산) · 예금이율: 중앙회 금고별 공시 (__RATE_DATE__ 기준)<br/>
+    금고 신용자료 업데이트: __CREDIT_DATE__ (새마을금고중앙회 통합재무정보시스템 2025.12말 · 2026.06말 결산) · 모바일 우대금리 업데이트: __RATE_DATE__ (MG더뱅킹정기예금 12개월)<br/>
     본 페이지의 안정성 점수(100점) 및 S~D 판정은 공식 재무제표 기반 참고 지표이며, 가입 전 해당 금고의 최신 공시와 우대조건을 함께 확인하세요.
   </div>
 </div>
@@ -705,7 +735,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 //  7:asset26, 8:dep26, 9:eq26, 10:eqR26, 11:npl26, 12:lwr26, 13:liq26, 14:roa26, 15:ni26, 16:exp26, 17:fix26,
 //  18:nplChg, 19:eqRChg, 20:roaChg, 21:astChgPct,
 //  22:asset25, 23:eqR25, 24:npl25, 25:lwr25, 26:liq25, 27:roa25, 28:ni25,
-//  29:isWP, 30:normalRate, 31:mobileRate, 32:bestRate, 33:rateDate, 34:extraProducts]
+//  29:isWP, 30:mobileRate, 31:rateDate, 32:extraProducts]
 const RAW_DATA = __COMPACT_JSON__;
 
 const TIER_META = {
@@ -729,11 +759,10 @@ function branchKey(r) { return r[1] + "|" + r[2] + "|" + r[0]; }
 function fmtNum(v, d=1) { return v === null || v === undefined ? "-" : Number(v).toLocaleString("ko-KR", {minimumFractionDigits:d, maximumFractionDigits:d}); }
 function fmtPct(v) { return v === null || v === undefined ? "-" : Number(v).toFixed(2) + "%"; }
 function fmtRateBadge(r) {
-  const v = r[32];
+  const v = r[30];
   if (v === null || v === undefined) return '<span style="color:#cbd5e1;">-</span>';
   const cls = v >= 3.9 ? "rate-pill top" : (v >= 3.6 ? "rate-pill high" : "rate-pill");
-  const tag = (r[31] !== null && r[31] === v) ? "" : " (일반)";
-  return `<span class="${cls}">${v.toFixed(2)}%${tag}</span>`;
+  return `<span class="${cls}">${v.toFixed(2)}%</span>`;
 }
 function fmtChg(v, invertGood=false) {
   if (v === null || v === undefined) return '<span class="chg-flat">-</span>';
@@ -751,7 +780,7 @@ function showToast(msg) {
 function initFilters() {
   const r1Sel = document.getElementById("f-r1");
   const r1Counts = {};
-  RAW_DATA.forEach(r => { if (r[3]===1) r1Counts[r[1]] = (r1Counts[r[1]]||0)+1; });
+  RAW_DATA.forEach(r => { if (r[3]===1 && r[29]===0) r1Counts[r[1]] = (r1Counts[r[1]]||0)+1; });
   REGION_ORDER.forEach(reg => {
     if (r1Counts[reg]) {
       const opt = document.createElement("option");
@@ -817,12 +846,10 @@ function applyPreset(name) {
     activeTiers = new Set(["S","A"]);
     document.getElementById("f-rate").value = "0.01";
     document.getElementById("f-sort").value = "rate_desc";
-    document.getElementById("chk-no-wp").checked = true;
   } else if (name === "recommended") {
     activeTiers = new Set(["S","A"]);
     document.getElementById("f-asset").value = "1000";
     document.getElementById("chk-profit").checked = true;
-    document.getElementById("chk-no-wp").checked = true;
   } else if (name === "S") {
     activeTiers = new Set(["S"]);
   } else if (name === "SA") {
@@ -833,6 +860,7 @@ function applyPreset(name) {
     document.getElementById("f-sort").value = "npl_imp";
   } else if (name === "fav") {
     onlyFav = true;
+    document.getElementById("chk-no-wp").checked = false;
   } else if (name === "danger") {
     activeTiers = new Set(["D"]);
     document.getElementById("f-sort").value = "eq_desc";
@@ -851,7 +879,7 @@ function resetFilters(runApply=true) {
   document.getElementById("f-eq").value = "-999";
   document.getElementById("f-npl").value = "999";
   document.getElementById("f-sort").value = "score_desc";
-  document.getElementById("chk-no-wp").checked = false;
+  document.getElementById("chk-no-wp").checked = true;   // 직장·단체 기본 제외
   document.getElementById("chk-profit").checked = false;
   document.getElementById("chk-liq").checked = false;
   document.getElementById("chk-dissolved").checked = false;
@@ -890,7 +918,7 @@ function applyFilters() {
     if (r1 && r[1] !== r1) return false;
     if (r2 && r[2] !== r2) return false;
     if (q && !(r[0].toLowerCase().includes(q) || r[1].toLowerCase().includes(q) || r[2].toLowerCase().includes(q))) return false;
-    if (minRate > 0 && (r[32] === null || r[32] < minRate)) return false;
+    if (minRate > 0 && (r[30] === null || r[30] < minRate)) return false;
     if (minAsset > 0 && (r[7] === null || r[7] < minAsset)) return false;
     if (minEq > -900 && (r[10] === null || r[10] < minEq)) return false;
     if (maxNpl < 900 && (r[11] === null || r[11] > maxNpl)) return false;
@@ -908,7 +936,7 @@ function applyFilters() {
   filtered.sort((a, b) => {
     if (a[3] !== b[3]) return b[3] - a[3];
     switch (sortBy) {
-      case "rate_desc":  return numCmp(a[32], b[32], false) || numCmp(a[5], b[5], false);
+      case "rate_desc":  return numCmp(a[30], b[30], false) || numCmp(a[5], b[5], false);
       case "asset_desc": return numCmp(a[7], b[7], false);
       case "eq_desc":    return numCmp(a[10], b[10], false);
       case "npl_asc":    return numCmp(a[11], b[11], true);
@@ -916,7 +944,7 @@ function applyFilters() {
       case "roa_desc":   return numCmp(a[14], b[14], false);
       case "npl_imp":    return numCmp(a[18], b[18], true);
       case "name_asc":   return a[0].localeCompare(b[0], "ko");
-      default:           return numCmp(a[5], b[5], false) || numCmp(a[32], b[32], false) || numCmp(a[7], b[7], false);
+      default:           return numCmp(a[5], b[5], false) || numCmp(a[30], b[30], false) || numCmp(a[7], b[7], false);
     }
   });
 
@@ -930,20 +958,21 @@ function updateKpis() {
   const act = filtered.filter(r => r[3] === 1);
   const n = filtered.length;
   const safeN = act.filter(r => r[4] === "S" || r[4] === "A").length;
+  const noWp = document.getElementById("chk-no-wp").checked;
   const avg = idx => {
     const vals = act.map(r => r[idx]).filter(v => v !== null);
     return vals.length ? vals.reduce((a,b)=>a+b,0)/vals.length : null;
   };
-  const rateVals = act.map(r => r[32]).filter(v => v !== null);
+  const rateVals = act.map(r => r[30]).filter(v => v !== null);
   const avgRate = rateVals.length ? rateVals.reduce((a,b)=>a+b,0)/rateVals.length : null;
   const maxRate = rateVals.length ? Math.max(...rateVals) : null;
 
   document.getElementById("k-count").textContent = n.toLocaleString() + "개";
-  document.getElementById("k-sub").textContent = `정상영업 ${act.length.toLocaleString()}개`;
+  document.getElementById("k-sub").textContent = noWp ? `직장·단체 제외 지역금고` : `직장·단체 포함 전체`;
   document.getElementById("k-safe").textContent = safeN.toLocaleString() + "개";
   document.getElementById("k-safe-pct").textContent = act.length ? `필터 내 비중 ${(safeN/act.length*100).toFixed(1)}%` : "-";
   document.getElementById("k-rate").textContent = fmtPct(avgRate);
-  document.getElementById("k-rate-max").textContent = maxRate !== null ? `최고 ${maxRate.toFixed(2)}% (${rateVals.length}곳)` : "이율 데이터 없음";
+  document.getElementById("k-rate-max").textContent = maxRate !== null ? `최고 ${maxRate.toFixed(2)}% (${rateVals.length}곳)` : "모바일 우대 미확인";
   document.getElementById("k-eq").textContent = fmtPct(avg(10));
   document.getElementById("k-npl").textContent = fmtPct(avg(11));
   const avgRoa = avg(14);
@@ -954,9 +983,11 @@ function updateKpis() {
 
 function renderTierBar() {
   const counts = { S:0, A:0, B:0, C:0, D:0 };
+  const noWp = document.getElementById("chk-no-wp").checked;
+  const r1 = document.getElementById("f-r1").value;
   const base = RAW_DATA.filter(r => {
     if (r[3] !== 1) return false;
-    const r1 = document.getElementById("f-r1").value;
+    if (noWp && r[29] === 1) return false;
     if (r1 && r[1] !== r1) return false;
     return true;
   });
@@ -1009,7 +1040,7 @@ function render() {
       const alertHtml = r[6] === "정상" ? '<span style="color:#94a3b8;font-size:0.75rem;">정상</span>' : `<span class="val-bad" style="font-size:0.74rem;">${r[6]}</span>`;
       return `<tr onclick="openDetail(${idx})">
         <td class="center" onclick="event.stopPropagation();toggleFav(${idx})"><button class="star-btn ${isFav?'fav':''}">${isFav?'★':'☆'}</button></td>
-        <td class="left"><b>${r[0]}</b>${r[29]?'<span class="wp-tag">직장추정</span>':''}</td>
+        <td class="left"><b>${r[0]}</b>${r[29]?'<span class="wp-tag">직장·단체</span>':''}</td>
         <td class="left" style="color:var(--muted);">${r[1]} ${r[2]}</td>
         <td class="center"><span class="badge badge-${r[4]}">${TIER_META[r[4]].label}</span></td>
         <td><b>${r[5]!==null?r[5].toFixed(1):'-'}</b></td>
@@ -1036,7 +1067,7 @@ function render() {
       return `<div class="m-card" onclick="openDetail(${idx})">
         <div class="m-card-head">
           <div>
-            <span class="m-name">${r[0]}</span>${r[29]?'<span class="wp-tag">직장추정</span>':''}
+            <span class="m-name">${r[0]}</span>${r[29]?'<span class="wp-tag">직장·단체</span>':''}
             <div class="m-region">${r[1]} ${r[2]} · 자산 ${fmtNum(r[7],0)}억</div>
           </div>
           <div style="display:flex;align-items:center;gap:5px;">
@@ -1046,7 +1077,7 @@ function render() {
         </div>
         ${r[6]!=='정상'?`<div style="font-size:0.75rem;color:#dc2626;font-weight:700;margin-bottom:6px;">⚠️ 경보: ${r[6]}</div>`:''}
         <div class="m-metrics">
-          <div class="m-metric rate-m"><div class="ml">예금이율(12M)</div><div class="mv kpi-blue">${fmtPct(r[32])}</div></div>
+          <div class="m-metric rate-m"><div class="ml">모바일 우대</div><div class="mv kpi-blue">${fmtPct(r[30])}</div></div>
           <div class="m-metric"><div class="ml">자기자본</div><div class="mv ${r[10]<=0?'val-bad':(r[10]>=7?'val-good':'')}">${fmtPct(r[10])}</div></div>
           <div class="m-metric"><div class="ml">고정이하</div><div class="mv ${r[11]>10?'val-bad':(r[11]<=3?'val-good':'')}">${fmtPct(r[11])}</div></div>
           <div class="m-metric"><div class="ml">ROA</div><div class="mv ${r[14]<0?'val-bad':'val-good'}">${fmtPct(r[14])}</div></div>
@@ -1084,7 +1115,7 @@ function calcBreakdown(r) {
 function buildComment(r) {
   if (r[3] !== 1) return "2026년 6월말 기준 해산·합병되었거나 공시가 존재하지 않는 금고입니다.";
   if (r[6] !== "정상") return `⚠️ 주의: [${r[6]}] 위험 기준에 해당하여 자동 위험(D) 판정을 받았습니다. 예치 전 반드시 최신 공시를 확인하세요.`;
-  const rateNote = r[32] !== null ? ` (12개월 예금이율 ${r[32].toFixed(2)}%)` : "";
+  const rateNote = r[30] !== null ? ` (모바일 우대 12개월 ${r[30].toFixed(2)}%)` : "";
   if (r[4] === "S") return `✅ 전국 최상위권 초우량 금고입니다${rateNote}. 자기자본비율(${fmtPct(r[10])})과 부실여신 관리(${fmtPct(r[11])})가 매우 탄탄합니다.`;
   if (r[4] === "A") return `🟢 재무 건전성이 우수한 안정 금고입니다${rateNote}. 6개월 고정이하여신 변화(${r[18]!==null?(r[18]>0?'+':'')+r[18].toFixed(2)+'%p':'-'})도 함께 확인하세요.`;
   if (r[4] === "B") return `🔵 평균 이상의 무난한 금고입니다${rateNote}. 수익성(ROA ${fmtPct(r[14])})과 연체 추이를 보며 활용하세요.`;
@@ -1102,16 +1133,15 @@ function openDetail(idx) {
 
   const rateBanner = `
     <div class="rate-banner">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <b style="font-size:0.86rem;color:#1e3a8a;">💰 예금 이율 현황 (12개월 기준)</b>
-        <span style="font-size:0.74rem;color:var(--muted);">조회기준일: ${r[33] || "미수집"}</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+        <b style="font-size:0.86rem;color:#1e3a8a;">📱 모바일 우대예금 (MG더뱅킹정기예금 · 12개월)</b>
+        <span style="font-size:0.74rem;color:var(--muted);">금리 업데이트: ${r[31] || "미수집"}</span>
       </div>
-      <div class="rate-banner-grid">
-        <div class="rb-box"><div class="rb-lbl">모바일 우대 (MG더뱅킹)</div><div class="rb-val">${fmtPct(r[31])}</div></div>
-        <div class="rb-box"><div class="rb-lbl">일반 정기예금 (12M)</div><div class="rb-val">${fmtPct(r[30])}</div></div>
-        <div class="rb-box"><div class="rb-lbl">적용 가능 최고 이율</div><div class="rb-val" style="color:#312e81;">${fmtPct(r[32])}</div></div>
+      <div class="rate-main-row">
+        <div class="rate-big">${r[30] !== null ? "연 " + r[30].toFixed(2) + "%" : "미확인"}</div>
+        <span style="font-size:0.76rem;color:var(--muted);">신용자료 기준일: __CREDIT_DATE__ (2026.06말 결산)</span>
       </div>
-      ${r[34] ? `<div style="margin-top:8px;font-size:0.76rem;color:#334155;"><b>기타 상품 참고:</b> ${r[34]}</div>` : ""}
+      ${r[32] ? `<div style="margin-top:8px;font-size:0.75rem;color:#334155;"><b>기타 상품 참고:</b> ${r[32]}</div>` : ""}
     </div>`;
 
   document.getElementById("m-body").innerHTML = `
@@ -1151,7 +1181,9 @@ function openGuide() {
   document.getElementById("m-title").textContent = "🛡️ 안정성·신용도 자동 판정 기준";
   document.getElementById("m-body").innerHTML = `
     <div class="summary-box">
-      새마을금고 통합재무정보시스템의 <b>6종 공식 결산 데이터</b>로 100점 만점 점수와 S~D 등급을 산출하고, <b>__RATE_DATE__ 기준 지점별 모바일(MG더뱅킹)·일반 예금 이율</b>을 통합했습니다.
+      • <b>금고 신용자료 업데이트:</b> __CREDIT_DATE__ (통합재무정보시스템 2025.12~2026.06 결산 6종)<br/>
+      • <b>모바일 우대금리 업데이트:</b> __RATE_DATE__ (MG더뱅킹정기예금 12개월 전용)<br/>
+      • <b>기본 필터:</b> 일반 가입이 제한되는 직장·단체금고(추정)는 기본 제외되어 있습니다.
     </div>
     <table class="cmp-table" style="margin-bottom:14px;">
       <thead><tr><th style="text-align:left;">평가 항목</th><th>배점</th><th style="text-align:left;">우수 / 위험 기준</th></tr></thead>
@@ -1165,11 +1197,11 @@ function openGuide() {
       </tbody>
     </table>
     <div style="font-size:0.83rem;color:#334155;line-height:1.7;">
-      • <span class="badge badge-S">최우수(S)</span> 85점 이상 & 위험경보 없음 (전국 상위 ~16%)<br/>
-      • <span class="badge badge-A">우수(A)</span> 70~84.9점 & 위험경보 없음 (안정적 예치 추천)<br/>
-      • <span class="badge badge-B">양호(B)</span> 55~69.9점 (6개월 증감 추이 함께 확인)<br/>
-      • <span class="badge badge-C">주의(C)</span> 40~54.9점 (예금자보호 한도 내 소액 분산)<br/>
-      • <span class="badge badge-D">위험(D)</span> 40점 미만 또는 4대 하드 위험선 해당 (예치 비권장)
+      • <span class="badge badge-S">최우수(S)</span> 85점 이상 & 위험경보 없음<br/>
+      • <span class="badge badge-A">우수(A)</span> 70~84.9점 & 위험경보 없음<br/>
+      • <span class="badge badge-B">양호(B)</span> 55~69.9점<br/>
+      • <span class="badge badge-C">주의(C)</span> 40~54.9점<br/>
+      • <span class="badge badge-D">위험(D)</span> 40점 미만 또는 4대 하드 위험선 해당
     </div>
   `;
   document.getElementById("modal-bg").classList.add("open");
@@ -1186,6 +1218,7 @@ function copyShareUrl() {
   const asset = document.getElementById("f-asset").value;
   const npl = document.getElementById("f-npl").value;
   const sort = document.getElementById("f-sort").value;
+  const noWp = document.getElementById("chk-no-wp").checked;
   if (q) params.set("q", q);
   if (r1) params.set("r1", r1);
   if (r2) params.set("r2", r2);
@@ -1193,6 +1226,7 @@ function copyShareUrl() {
   if (asset !== "0") params.set("asset", asset);
   if (npl !== "999") params.set("npl", npl);
   if (sort !== "score_desc") params.set("sort", sort);
+  if (!noWp) params.set("wp", "1");
   if (activeTiers.size < 5) params.set("tiers", Array.from(activeTiers).join(","));
   const url = window.location.origin + window.location.pathname + (params.toString() ? "?" + params.toString() : "");
   navigator.clipboard.writeText(url).then(() => showToast("🔗 현재 필터가 적용된 공유 링크를 복사했습니다!")).catch(() => prompt("아래 링크를 복사하세요:", url));
@@ -1210,6 +1244,7 @@ function loadUrlParams() {
   if (p.get("asset")) document.getElementById("f-asset").value = p.get("asset");
   if (p.get("npl")) document.getElementById("f-npl").value = p.get("npl");
   if (p.get("sort")) document.getElementById("f-sort").value = p.get("sort");
+  if (p.get("wp") === "1") document.getElementById("chk-no-wp").checked = false;
   if (p.get("tiers")) {
     activeTiers = new Set(p.get("tiers").split(","));
     syncTierPills();
@@ -1217,16 +1252,16 @@ function loadUrlParams() {
 }
 
 function exportCsv() {
-  const hdr = ["금고명","시/도","군/구","안정성판정","점수","위험경보","최고예금이율(%)","모바일우대(MG더뱅킹,%)","일반정기예금(%)","자산총계(억)","자기자본비율(%)","고정이하여신(%)","유동성비율(%)","ROA(%)","당기순손익(억)","고정이하6M증감(%p)","기타예금참고"];
+  const hdr = ["금고명","시/도","군/구","안정성판정","점수","위험경보","모바일우대금리(MG더뱅킹,%)","금리업데이트일","자산총계(억)","자기자본비율(%)","고정이하여신(%)","유동성비율(%)","ROA(%)","당기순손익(억)","고정이하6M증감(%p)","기타예금참고"];
   const lines = [hdr.join(",")];
   filtered.forEach(r => {
-    const row = [r[0], r[1], r[2], TIER_META[r[4]].label, r[5]??"", r[6], r[32]??"", r[31]??"", r[30]??"", r[7]??"", r[10]??"", r[11]??"", r[13]??"", r[14]??"", r[15]??"", r[18]??"", r[34]||""];
+    const row = [r[0], r[1], r[2], TIER_META[r[4]].label, r[5]??"", r[6], r[30]??"", r[31]||"", r[7]??"", r[10]??"", r[11]??"", r[13]??"", r[14]??"", r[15]??"", r[18]??"", r[32]||""];
     lines.push(row.map(v => `"${String(v).replace(/"/g,'""')}"`).join(","));
   });
   const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `새마을금고_공시이율_필터결과_${filtered.length}개.csv`;
+  a.download = `새마을금고_모바일우대_필터결과_${filtered.length}개.csv`;
   a.click();
   showToast(`⬇️ ${filtered.length}개 금고 CSV 저장 완료!`);
 }
@@ -1243,17 +1278,20 @@ def main():
     with open(DATA_JSON, "r", encoding="utf-8") as f:
         meta = json.load(f)
     compact = compact_records(meta["records"])
+    mobile_rate_cnt = sum(1 for r in meta["records"] if r["status_op"] == "정상영업" and r.get("mobile_rate") is not None)
+    credit_dt = meta.get("credit_updated_at") or meta.get("generated_at", "2026-12-22")[:10].replace("-", ".")
+    rate_dt = meta.get("rate_updated_at", "2026.12.22")
     compact_str = json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
     html = (
         HTML_TEMPLATE
         .replace("__COMPACT_JSON__", compact_str)
-        .replace("__ACTIVE_COUNT__", f"{meta['active_count']:,}")
-        .replace("__RATE_DATE__", meta.get("rate_updated_at", "-"))
-        .replace("__RATE_COUNT__", f"{meta.get('rate_matched_count', 0):,}")
+        .replace("__CREDIT_DATE__", credit_dt)
+        .replace("__RATE_DATE__", rate_dt)
+        .replace("__MOBILE_RATE_COUNT__", f"{mobile_rate_cnt:,}")
     )
     with open(OUT_HTML, "w", encoding="utf-8") as f:
         f.write(html)
-    print(f"✅ Generated {OUT_HTML} ({os.path.getsize(OUT_HTML)//1024} KB, {len(compact)} branches)")
+    print(f"✅ Generated {OUT_HTML} ({os.path.getsize(OUT_HTML)//1024} KB, mobile rates: {mobile_rate_cnt})")
 
 
 if __name__ == "__main__":

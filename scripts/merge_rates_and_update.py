@@ -57,7 +57,7 @@ def rgb(hex_c):
     return {"red": int(h[0:2], 16) / 255.0, "green": int(h[2:4], 16) / 255.0, "blue": int(h[4:6], 16) / 255.0}
 
 
-def merge_rates(rates_csv):
+def merge_rates(rates_csv, incremental=False):
     with open(DATA_JSON, "r", encoding="utf-8") as f:
         meta = json.load(f)
     recs = meta["records"]
@@ -80,7 +80,6 @@ def merge_rates(rates_csv):
         by_r1_nm.setdefault((r1, nm), []).append(row)
 
     matched = 0
-    with_rate = 0
     for r in recs:
         if r["status_op"] != "정상영업":
             r["normal_rate"] = None
@@ -116,9 +115,7 @@ def merge_rates(rates_csv):
             r["rate_date"] = hit.get("공시기준일", "").strip() or rate_date
             r["extra_products"] = hit.get("기타예금참고", "").strip()
             r["code"] = hit.get("금고코드", "").strip()
-            if best is not None:
-                with_rate += 1
-        else:
+        elif not incremental:
             r["normal_rate"] = None
             r["mobile_rate"] = None
             r["best_rate"] = None
@@ -126,8 +123,12 @@ def merge_rates(rates_csv):
             r["extra_products"] = ""
             r["code"] = ""
 
-    meta["rate_updated_at"] = rate_date or datetime.now().strftime("%Y.%m.%d")
+    with_rate = sum(1 for r in recs if r["status_op"] == "정상영업" and r.get("best_rate") is not None)
+    with_mobile = sum(1 for r in recs if r["status_op"] == "정상영업" and r.get("mobile_rate") is not None)
+    meta["rate_updated_at"] = rate_date or meta.get("rate_updated_at") or datetime.now().strftime("%Y.%m.%d")
+    meta.setdefault("credit_updated_at", "2026.12.22")
     meta["rate_matched_count"] = with_rate
+    meta["mobile_rate_count"] = with_mobile
     meta["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
 
     with open(DATA_JSON, "w", encoding="utf-8") as f:
@@ -146,7 +147,7 @@ def merge_rates(rates_csv):
         w.writeheader()
         w.writerows(recs)
 
-    print(f"✅ JSON/CSV 병합 완료: 매칭 {matched}개 / 유효 금리 {with_rate}개 (기준일: {meta['rate_updated_at']})")
+    print(f"✅ JSON/CSV 병합 완료 (incremental={incremental}): 이번 매칭 {matched}개 / 전체 유효금리 {with_rate}개 (모바일우대 {with_mobile}개, 기준일: {meta['rate_updated_at']})")
     return meta
 
 
@@ -341,8 +342,9 @@ def update_google_sheet(meta):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--rates-csv", default=DEFAULT_RATES_CSV)
+    parser.add_argument("--incremental", action="store_true", help="부분 지역 CSV 병합 시 기존 타 지역 금리 유지")
     args = parser.parse_args()
-    meta = merge_rates(args.rates_csv)
+    meta = merge_rates(args.rates_csv, incremental=args.incremental)
     update_google_sheet(meta)
 
 
