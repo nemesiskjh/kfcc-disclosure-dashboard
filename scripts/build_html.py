@@ -10,7 +10,7 @@ data/kfcc_202606_all.json (2025.12~2026.06 공시 + 크롤링 모바일 우대�
 import json
 import os
 
-REPO_DIR = "/home/antigravity/nemesiskjh/kfcc-disclosure-dashboard"
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_JSON = os.path.join(REPO_DIR, "data", "kfcc_202606_all.json")
 OUT_HTML = os.path.join(REPO_DIR, "index.html")
 

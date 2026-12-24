@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.cache/
+kfcc_branches_cache.json
+.DS_Store
+Thumbs.db

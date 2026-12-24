@@ -14,10 +14,12 @@ import csv
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 from datetime import datetime
 
-REPO_DIR = "/home/antigravity/nemesiskjh/kfcc-disclosure-dashboard"
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_JSON = os.path.join(REPO_DIR, "data", "kfcc_202606_all.json")
 DATA_CSV = os.path.join(REPO_DIR, "data", "kfcc_202606_all.csv")
 DEFAULT_RATES_CSV = os.path.join(REPO_DIR, "data", "mg_rates_20261222.csv")
@@ -222,7 +224,8 @@ def update_google_sheet(meta):
             }
         })
 
-    raw_path = "/tmp/kfcc_rates_raw.json"
+    tmp_dir = tempfile.gettempdir()
+    raw_path = os.path.join(tmp_dir, "kfcc_rates_raw.json")
     with open(raw_path, "w", encoding="utf-8") as f:
         json.dump({"requests": raw_reqs}, f, ensure_ascii=False)
     subprocess.run(["gsheets", "mutate", "raw-batch", SPREADSHEET_ID, "-f", raw_path], check=True)
@@ -299,7 +302,7 @@ def update_google_sheet(meta):
             },
         ]
     }
-    kpi_fmt_path = "/tmp/kfcc_kpi_fmt.json"
+    kpi_fmt_path = os.path.join(tmp_dir, "kfcc_kpi_fmt.json")
     with open(kpi_fmt_path, "w", encoding="utf-8") as f:
         json.dump(kpi_fmt_reqs, f)
     subprocess.run(["gsheets", "mutate", "raw-batch", SPREADSHEET_ID, "-f", kpi_fmt_path], check=True)
@@ -312,7 +315,7 @@ def update_google_sheet(meta):
         {"op": "write", "range": "'요약 대시보드'!A19", "data": dash_kpi_hdr},
         {"op": "write", "range": "'요약 대시보드'!A20", "data": dash_kpi_val},
     ]
-    batch_path = "/tmp/kfcc_rates_batch.json"
+    batch_path = os.path.join(tmp_dir, "kfcc_rates_batch.json")
     with open(batch_path, "w", encoding="utf-8") as f:
         json.dump(batch_ops, f, ensure_ascii=False)
     subprocess.run(["gsheets", "mutate", "batch", SPREADSHEET_ID, "-f", batch_path], check=True)
@@ -323,9 +326,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--rates-csv", default=DEFAULT_RATES_CSV)
     parser.add_argument("--incremental", action="store_true", help="부분 지역 CSV 병합 시 기존 타 지역 금리 유지")
+    parser.add_argument("--skip-sheet", action="store_true", help="Google Sheet 동기화를 건너뛰고 로컬 JSON/CSV만 병합")
     args = parser.parse_args()
     meta = merge_rates(args.rates_csv, incremental=args.incremental)
-    update_google_sheet(meta)
+    if args.skip_sheet:
+        print("ℹ️ --skip-sheet 옵션으로 Google Sheet 업데이트를 생략했습니다.")
+    elif not shutil.which("gsheets"):
+        print("ℹ️ 이 환경에 gsheets CLI가 설치되어 있지 않아 Google Sheet 업데이트를 생략했습니다. (JSON/CSV 병합 완료)")
+    else:
+        update_google_sheet(meta)
 
 
 if __name__ == "__main__":
