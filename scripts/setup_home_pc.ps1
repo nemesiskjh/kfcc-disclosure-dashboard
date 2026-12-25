@@ -86,14 +86,40 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
 
 # 2. Python 및 필수 패키지 설치 + 실시간 크롤링 테스트
 Write-Step "2/5 Python 크롤러 패키지 설치 및 실시간 동작 테스트"
-$pythonCmd = $null
-if (Get-Command python -ErrorAction SilentlyContinue) {
-    $pythonCmd = "python"
-} elseif (Get-Command py -ErrorAction SilentlyContinue) {
-    $pythonCmd = "py"
-} else {
-    throw "Python이 설치되어 있지 않습니다. Python 3.10 이상을 먼저 설치한 뒤 다시 실행해 주세요."
+$pythonCandidates = @()
+foreach ($cmdName in @("python", "py", "python3")) {
+    Get-Command $cmdName -All -ErrorAction SilentlyContinue | ForEach-Object {
+        if ($_.Source -and ($_.Source -notlike "*\WindowsApps\*")) {
+            $pythonCandidates += $_.Source
+        }
+    }
 }
+$searchRoots = @(
+    (Join-Path $env:LOCALAPPDATA "Programs\Python\Python*\python.exe"),
+    "C:\Python*\python.exe",
+    (Join-Path $env:USERPROFILE "anaconda3\python.exe"),
+    (Join-Path $env:USERPROFILE "miniconda3\python.exe"),
+    "C:\ProgramData\anaconda3\python.exe",
+    "C:\ProgramData\miniconda3\python.exe"
+)
+foreach ($pattern in $searchRoots) {
+    Get-Item $pattern -ErrorAction SilentlyContinue | ForEach-Object {
+        $pythonCandidates += $_.FullName
+    }
+}
+
+$pythonCmd = $null
+foreach ($cand in ($pythonCandidates | Select-Object -Unique)) {
+    & $cand -c "import sys; print(sys.executable)" *> $null
+    if ($LASTEXITCODE -eq 0) {
+        $pythonCmd = $cand
+        break
+    }
+}
+if (-not $pythonCmd) {
+    throw "실행 가능한 Python을 찾지 못했습니다. (WindowsApps 스토어 더미 제외) Python 3.10+를 설치해 주세요."
+}
+Write-Host "사용할 Python: $pythonCmd" -ForegroundColor Green
 
 & $pythonCmd -m pip install --upgrade requests beautifulsoup4
 Assert-LastExit "pip install"
