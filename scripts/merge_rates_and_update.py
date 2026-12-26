@@ -16,8 +16,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from datetime import datetime
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_JSON = os.path.join(REPO_DIR, "data", "kfcc_202606_all.json")
@@ -327,8 +333,13 @@ def main():
     parser.add_argument("--rates-csv", default=DEFAULT_RATES_CSV)
     parser.add_argument("--incremental", action="store_true", help="부분 지역 CSV 병합 시 기존 타 지역 금리 유지")
     parser.add_argument("--skip-sheet", action="store_true", help="Google Sheet 동기화를 건너뛰고 로컬 JSON/CSV만 병합")
+    parser.add_argument("--sheet-only", action="store_true", help="이미 병합된 data/kfcc_202606_all.json을 그대로 읽어 Google Sheet만 동기화")
     args = parser.parse_args()
-    meta = merge_rates(args.rates_csv, incremental=args.incremental)
+    if args.sheet_only:
+        with open(DATA_JSON, "r", encoding="utf-8") as f:
+            meta = json.load(f)
+    else:
+        meta = merge_rates(args.rates_csv, incremental=args.incremental)
     if args.skip_sheet:
         print("ℹ️ --skip-sheet 옵션으로 Google Sheet 업데이트를 생략했습니다.")
     elif not shutil.which("gsheets"):

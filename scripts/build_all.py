@@ -5,17 +5,35 @@
 -> 2) 신규 Google Sheet ('새마을금고 전국 경영공시·신용도 통합분석 (2025.12~2026.06)') 전체 구축·스타일링
 """
 
+import argparse
 import csv
+import glob
 import json
 import os
+import shutil
 import subprocess
+import sys
+import tempfile
 from datetime import datetime
 
 import openpyxl
 
-RAW_DIR = "/home/antigravity/kfcc_project/raw_xlsx"
-REPO_DIR = "/home/antigravity/nemesiskjh/kfcc-disclosure-dashboard"
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(REPO_DIR, "data")
+CACHE_DIR = os.path.join(REPO_DIR, ".cache")
+DRIVE_RAW_FOLDER_ID = "1PKp0X5W-Nuf05ytSBUbfV3vYU34FOgjV"  # 새마을금고_공시데이터
+
+DEFAULT_RAW_CANDIDATES = [
+    os.path.join(DATA_DIR, "raw_xlsx"),
+    os.path.join(CACHE_DIR, "raw_xlsx"),
+    "/home/antigravity/kfcc_project/raw_xlsx",
+]
+RAW_DIR = next((p for p in DEFAULT_RAW_CANDIDATES if os.path.isdir(p)), DEFAULT_RAW_CANDIDATES[1])
 
 SPREADSHEET_ID = "1CI3wjwVAmCYbhlBrnrOGY0GIB7jPXUOJu5H3Cz8GQJ8"
 SHEET_IDS = {
@@ -65,8 +83,50 @@ def pf(v):
         return None
 
 
-def load_excel(fname, two_col_item):
-    wb = openpyxl.load_workbook(os.path.join(RAW_DIR, fname), read_only=True, data_only=True)
+def resolve_excel_path(raw_dir, short_name, keywords):
+    direct = os.path.join(raw_dir, short_name)
+    if os.path.isfile(direct):
+        return direct
+    matches = []
+    for path in sorted(glob.glob(os.path.join(raw_dir, "*.xlsx"))):
+        base = os.path.basename(path)
+        if any(kw in base for kw in keywords):
+            matches.append(path)
+    if matches:
+        # 최신 파일명/수정시각 우선 선택
+        matches.sort(key=lambda p: (os.path.basename(p), os.path.getmtime(p)))
+        return matches[-1]
+    raise FileNotFoundError(
+        f"'{raw_dir}' 폴더에서 '{short_name}' (또는 키워드 {keywords}) Excel 파일을 찾지 못했습니다. "
+        f"--raw-dir <폴더경로> 또는 --download-drive 옵션을 사용해 주세요."
+    )
+
+
+def download_raw_excels_from_drive(dest_dir, folder_id=DRIVE_RAW_FOLDER_ID):
+    if not shutil.which("gdrive"):
+        raise RuntimeError("gdrive CLI가 설치되어 있지 않아 Google Drive에서 공시 Excel을 내려받을 수 없습니다.")
+    os.makedirs(dest_dir, exist_ok=True)
+    res = subprocess.run(
+        ["gdrive", "readonly", "ls", folder_id, "--json"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    items = json.loads(res.stdout or "[]")
+    xlsx_items = [it for it in items if str(it.get("name", "")).lower().endswith(".xlsx")]
+    if not xlsx_items:
+        raise RuntimeError(f"Google Drive 폴더({folder_id})에서 .xlsx 공시 파일을 찾지 못했습니다.")
+    print(f"Google Drive에서 공시 Excel {len(xlsx_items)}종 다운로드 -> {dest_dir}")
+    for it in xlsx_items:
+        out_path = os.path.join(dest_dir, it["name"])
+        subprocess.run(["gdrive", "readonly", "download", it["id"], "--out", out_path], check=True)
+        print(f"  - {it['name']}")
+    return dest_dir
+
+
+def load_excel(path, two_col_item):
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     ws = wb.active
     data = {}
     cur_r1 = cur_r2 = cur_nm = None
@@ -148,13 +208,14 @@ def score_and_tier(rec):
     return round(s, 1), tier, alert_str
 
 
-def parse_all_excels():
-    d_asset = load_excel("자산.xlsx", False)
-    d_liab = load_excel("부채.xlsx", False)
-    d_eq = load_excel("자본.xlsx", False)
-    d_aq = load_excel("자산건전성.xlsx", True)
-    d_liq = load_excel("유동성.xlsx", True)
-    d_prof = load_excel("수익성.xlsx", True)
+def parse_all_excels(raw_dir=None):
+    src_dir = raw_dir or RAW_DIR
+    d_asset = load_excel(resolve_excel_path(src_dir, "자산.xlsx", ["(자산)", "_자산"]), False)
+    d_liab = load_excel(resolve_excel_path(src_dir, "부채.xlsx", ["(부채)", "_부채"]), False)
+    d_eq = load_excel(resolve_excel_path(src_dir, "자본.xlsx", ["(자본)", "_자본"]), False)
+    d_aq = load_excel(resolve_excel_path(src_dir, "자산건전성.xlsx", ["자산건전성"]), True)
+    d_liq = load_excel(resolve_excel_path(src_dir, "유동성.xlsx", ["유동성"]), True)
+    d_prof = load_excel(resolve_excel_path(src_dir, "수익성.xlsx", ["수익성"]), True)
 
     all_keys = sorted(set(d_asset) | set(d_liab) | set(d_eq) | set(d_aq) | set(d_liq) | set(d_prof))
     records = []
@@ -256,18 +317,41 @@ def parse_all_excels():
     return records
 
 
-def save_structured_data(records):
+def save_structured_data(records, latest_period="2026.06", prev_period="2025.12", preserve_rates=True):
     os.makedirs(DATA_DIR, exist_ok=True)
+    json_path = os.path.join(DATA_DIR, "kfcc_202606_all.json")
+    prev_meta = {}
+    if preserve_rates and os.path.isfile(json_path):
+        try:
+            with open(json_path, "r", encoding="utf-8") as f:
+                prev_meta = json.load(f)
+            prev_rates = {}
+            for pr in prev_meta.get("records", []):
+                prev_rates[(pr.get("r1"), pr.get("r2"), pr.get("name"))] = pr
+            for r in records:
+                old = prev_rates.get((r["r1"], r["r2"], r["name"]))
+                if old and r["status_op"] == "정상영업":
+                    for k in ("normal_rate", "mobile_rate", "best_rate", "rate_date", "extra_products", "code"):
+                        if k in old:
+                            r[k] = old[k]
+        except Exception as e:
+            print(f"⚠️ 기존 금리 정보 보존 중 예외 발생 (무시하고 진행): {e}")
+
+    with_rate = sum(1 for r in records if r["status_op"] == "정상영업" and r.get("best_rate") is not None)
+    with_mobile = sum(1 for r in records if r["status_op"] == "정상영업" and r.get("mobile_rate") is not None)
     meta = {
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "latest_period": "2026.06",
-        "prev_period": "2025.12",
+        "latest_period": latest_period,
+        "prev_period": prev_period,
         "source": "새마을금고 통합재무정보시스템 (자산/부채/자본/자산건전성/유동성/수익성 6종)",
         "total_count": len(records),
         "active_count": sum(1 for r in records if r["status_op"] == "정상영업"),
+        "credit_updated_at": datetime.now().strftime("%Y.%m.%d"),
+        "rate_updated_at": prev_meta.get("rate_updated_at", ""),
+        "rate_matched_count": with_rate,
+        "mobile_rate_count": with_mobile,
         "records": records,
     }
-    json_path = os.path.join(DATA_DIR, "kfcc_202606_all.json")
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, separators=(",", ":"))
 
@@ -277,6 +361,7 @@ def save_structured_data(records):
         "asset_26", "deposit_26", "equity_26", "eq_ratio_26",
         "npl_26", "lwr_26", "liq_26", "roa_26", "ni_26", "exp_ratio_26", "fix_26",
         "npl_chg", "eq_ratio_chg", "roa_chg",
+        "normal_rate", "mobile_rate", "best_rate", "rate_date", "extra_products",
         "asset_25", "eq_ratio_25", "npl_25", "lwr_25", "liq_25", "roa_25", "ni_25",
     ]
     with open(csv_path, "w", encoding="utf-8-sig", newline="") as f:
@@ -284,7 +369,7 @@ def save_structured_data(records):
         w.writeheader()
         w.writerows(records)
 
-    print(f"Saved JSON ({os.path.getsize(json_path)//1024} KB) and CSV ({len(records)} rows)")
+    print(f"Saved JSON ({os.path.getsize(json_path)//1024} KB) and CSV ({len(records)} rows, preserved mobile rates: {with_mobile})")
     return json_path, csv_path
 
 
@@ -794,36 +879,64 @@ def run_gsheets(args):
 
 
 def main():
-    records = parse_all_excels()
-    save_structured_data(records)
+    parser = argparse.ArgumentParser(description="새마을금고 통합재무정보시스템 6종 Excel 파싱 → JSON/CSV & Google Sheet 갱신")
+    parser.add_argument("--raw-dir", default="", help="공시 Excel 6종이 들어 있는 폴더 경로 (미지정 시 자동 탐색)")
+    parser.add_argument("--download-drive", action="store_true", help="Google Drive '새마을금고_공시데이터' 폴더에서 6종 Excel을 자동 다운로드")
+    parser.add_argument("--drive-folder-id", default=DRIVE_RAW_FOLDER_ID, help="--download-drive 시 사용할 Drive 폴더 ID")
+    parser.add_argument("--latest-period", default="2026.06", help="최신 결산 기준월 표기 (예: 2026.06)")
+    parser.add_argument("--prev-period", default="2025.12", help="전기 결산 기준월 표기 (예: 2025.12)")
+    parser.add_argument("--no-preserve-rates", action="store_true", help="기존 JSON의 금리 정보를 보존하지 않고 초기화")
+    parser.add_argument("--skip-sheet", action="store_true", help="Google Sheet 갱신을 생략하고 JSON/CSV만 생성")
+    args = parser.parse_args()
+
+    raw_dir = os.path.abspath(args.raw_dir) if args.raw_dir else RAW_DIR
+    if args.download_drive:
+        target_dir = os.path.abspath(args.raw_dir) if args.raw_dir else os.path.join(CACHE_DIR, "raw_xlsx")
+        raw_dir = download_raw_excels_from_drive(target_dir, folder_id=args.drive_folder_id)
+
+    records = parse_all_excels(raw_dir=raw_dir)
+    save_structured_data(
+        records,
+        latest_period=args.latest_period,
+        prev_period=args.prev_period,
+        preserve_rates=not args.no_preserve_rates,
+    )
+
+    if args.skip_sheet:
+        print("ℹ️ --skip-sheet 옵션으로 Google Sheet 업데이트를 생략했습니다.")
+        return
+    if not shutil.which("gsheets"):
+        print("ℹ️ 이 환경에 gsheets CLI가 없어 Google Sheet 업데이트를 생략했습니다. (JSON/CSV 생성 완료)")
+        return
 
     main_data, trend_data, dash, guide = build_sheet_payloads(records)
     print(f"Sheet rows -> main:{len(main_data)}, trend:{len(trend_data)}, dash:{len(dash)}, guide:{len(guide)}")
 
+    tmp_dir = tempfile.gettempdir()
     raw_fmt = build_raw_format(len(main_data))
-    raw_path = "/tmp/kfcc_v2_raw_fmt.json"
+    raw_path = os.path.join(tmp_dir, "kfcc_v2_raw_fmt.json")
     with open(raw_path, "w", encoding="utf-8") as f:
         json.dump(raw_fmt, f, ensure_ascii=False)
     run_gsheets(["gsheets", "mutate", "raw-batch", SPREADSHEET_ID, "-f", raw_path])
 
-    # Write tabs in 2 clean batch calls so payload stays super snappy
+    # Write tabs in 3 clean batch calls so payload stays super snappy
     b1 = [
         {"op": "write", "range": "'요약 대시보드'!A1", "data": dash},
         {"op": "write", "range": "'판정기준 및 가이드'!A1", "data": guide},
     ]
-    b1_path = "/tmp/kfcc_v2_b1.json"
+    b1_path = os.path.join(tmp_dir, "kfcc_v2_b1.json")
     with open(b1_path, "w", encoding="utf-8") as f:
         json.dump(b1, f, ensure_ascii=False)
     run_gsheets(["gsheets", "mutate", "batch", SPREADSHEET_ID, "-f", b1_path])
 
     b2 = [{"op": "write", "range": "'지점별 공시·신용도'!A1", "data": main_data}]
-    b2_path = "/tmp/kfcc_v2_b2.json"
+    b2_path = os.path.join(tmp_dir, "kfcc_v2_b2.json")
     with open(b2_path, "w", encoding="utf-8") as f:
         json.dump(b2, f, ensure_ascii=False)
     run_gsheets(["gsheets", "mutate", "batch", SPREADSHEET_ID, "-f", b2_path])
 
     b3 = [{"op": "write", "range": "'반기추이 비교(25.12 vs 26.06)'!A1", "data": trend_data}]
-    b3_path = "/tmp/kfcc_v2_b3.json"
+    b3_path = os.path.join(tmp_dir, "kfcc_v2_b3.json")
     with open(b3_path, "w", encoding="utf-8") as f:
         json.dump(b3, f, ensure_ascii=False)
     run_gsheets(["gsheets", "mutate", "batch", SPREADSHEET_ID, "-f", b3_path])
